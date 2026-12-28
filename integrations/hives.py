@@ -7,9 +7,10 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
-import re
 import sqlite3
 import time
+
+from integrations.farm_tasks import TaskConflict, identifier, integer, keys, parse_task
 
 HOLD = 'farm.hives.hold'
 CANCEL = 'farm.hives.cancel'
@@ -17,61 +18,19 @@ TERMS = {'hive2': 2, 'hive3': 3}
 HIVES = (1, 2, 3, 4)
 FARM_ZONE = timezone(timedelta(hours=10))
 MAX_HOLD_MS = 15 * 60_000
-_ID = re.compile('[a-zA-Z0-9_-]{1,64}')
-
-
-class TaskConflict(ValueError):
-    """The caller must choose a new task id for different terms."""
-
-
-def _unique(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError('duplicate input key')
-    return obj
-
-
-def _keys(obj, *names):
-    if type(obj) is not dict or obj.keys() != set(names):
-        raise ValueError('invalid fields')
-
-
-def _identifier(value):
-    if type(value) is not str or not _ID.fullmatch(value):
-        raise ValueError('invalid identifier')
-
-
-def _integer(n, maximum):
-    if type(n) is not int or not 1 <= n <= maximum:
-        raise ValueError('out of range')
 
 
 def _validate(task, farm, actor):
-    _keys(task, 'version', 'task_id', 'issuer', 'assignee', 'capability', 'input', 'budget')
-    _integer(task['version'], 1)
-    for name in (farm, actor, task['task_id']):
-        _identifier(name)
-    if task['assignee'] != farm or task['issuer'] != actor or task['capability'] not in (HOLD, CANCEL):
-        raise PermissionError('wrong route, actor or operation')
-    budget = task['budget']
-    _keys(budget, 'max_runtime_ms', 'max_output_bytes')
-    _integer(budget['max_runtime_ms'], 5000)
-    _integer(budget['max_output_bytes'], 65536)
-    raw = task['input']
-    if type(raw) is not str or len(raw) > 1024 or len(raw.encode()) > 1024:
-        raise ValueError('invalid input size')
-    body = json.loads(raw, object_pairs_hook=_unique)
-    if type(body) is not dict or body.get('simulation') is not True:
-        raise ValueError('simulation only')
+    body = parse_task(task, farm, actor, (HOLD, CANCEL))
     if task['capability'] == CANCEL:
-        _keys(body, 'simulation', 'hold_id')
-        _identifier(body['hold_id'])
+        keys(body, 'simulation', 'hold_id')
+        identifier(body['hold_id'])
     else:
-        _keys(body, 'simulation', 'offer', 'start', 'quantity', 'expires_ms')
+        keys(body, 'simulation', 'offer', 'start', 'quantity', 'expires_ms')
         if type(body['offer']) is not str or body['offer'] not in TERMS:
             raise ValueError('unknown offer')
-        _integer(body['quantity'], len(HIVES))
-        _integer(body['expires_ms'], 2**53 - 1)
+        integer(body['quantity'], len(HIVES))
+        integer(body['expires_ms'], 2**53 - 1)
         if type(body['start']) is not str:
             raise ValueError('invalid start')
         start = date.fromisoformat(body['start'])
@@ -126,7 +85,7 @@ class HivePilot:
             db.execute('BEGIN IMMEDIATE')
             check_access()  # permission may have changed while waiting for the writer
             now = self.clock()
-            _integer(now, 253402214399999)
+            integer(now, 253402214399999)
             old = db.execute('SELECT payload, receipt FROM requests WHERE farm=? AND actor=? AND task=?',
                              key).fetchone()
             if old and payload != old[0]:
