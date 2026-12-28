@@ -22,6 +22,13 @@ Open [the local UI](http://127.0.0.1:8010) or [API docs](http://127.0.0.1:8010/d
 
 **Retry rule** · Reuse the same `task_id` and payload to retrieve the stored result. Changing the payload returns HTTP 409.
 
+### Check farm stock and order replay
+
+Run `python3 -m unittest tests.test_farm_orders -v` from this checkout.
+The [inventory exercise](integrations/FARM_ORDERS.md) uses simulated batches of eggs
+and honey, cross-channel retries and operator-confirmed collection. A temporary
+SQLite file keeps decisions and completed deliveries across process restarts.
+
 ### Check the offline hive pilot
 
 Two independent clients request three and two units from the same four synthetic
